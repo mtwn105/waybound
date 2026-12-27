@@ -1,7 +1,12 @@
+import { buildMapLayer } from "./map-gpu";
 import { themes, channels, type Theme } from "./themes";
 // Render only the visible part of the sphere at output resolution.
 // Hardware filtering and mipmaps keep fine coastlines stable during zooms.
-export function gpuSurface(image: HTMLImageElement, mask: HTMLImageElement) {
+export function gpuSurface(
+  image: HTMLImageElement,
+  mask: HTMLImageElement,
+  data: Int16Array,
+) {
   const canvas = document.createElement("canvas");
   const gl = canvas.getContext("webgl2", {
     antialias: false,
@@ -74,37 +79,45 @@ export function gpuSurface(image: HTMLImageElement, mask: HTMLImageElement) {
   gl.uniform1i(gl.getUniformLocation(program, "continents"), 1);
   const camera = gl.getUniformLocation(program, "camera"),
     viewport = gl.getUniformLocation(program, "viewport");
+  const lines = buildMapLayer(gl, data);
   let key = "";
-  return (
-    w: number,
-    h: number,
-    r: number,
-    lat: number,
-    lon: number,
-    theme: Theme,
-  ) => {
-    const k = [w, h, r, lat, lon, theme].join(":");
-    if (k === key) return canvas;
-    key = k;
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-      gl.viewport(0, 0, w, h);
-    }
-    gl.uniform4f(camera, Math.cos(lat), Math.sin(lat), lon, r);
-    gl.uniform2f(viewport, w / (2 * r), h / (2 * r));
-    const colors = themes[theme];
-    for (const [name, hex] of Object.entries({
-      sea: colors.ocean,
-      land: colors.land,
-      rim: colors.ocean,
-    })) {
-      gl.uniform3fv(
-        gl.getUniformLocation(program, name),
-        channels(hex).map((c) => c / 255),
-      );
-    }
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    return canvas;
-  };
+  return Object.assign(
+    (
+      w: number,
+      h: number,
+      r: number,
+      lat: number,
+      lon: number,
+      theme: Theme,
+      density: number,
+    ) => {
+      const k = [w, h, r, lat, lon, theme, density].join(":");
+      if (k === key) return canvas;
+      key = k;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+        gl.viewport(0, 0, w, h);
+      }
+      gl.useProgram(program);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform4f(camera, Math.cos(lat), Math.sin(lat), lon, r);
+      gl.uniform2f(viewport, w / (2 * r), h / (2 * r));
+      const colors = themes[theme];
+      for (const [name, hex] of Object.entries({
+        sea: colors.ocean,
+        land: colors.land,
+        rim: colors.ocean,
+      })) {
+        gl.uniform3fv(
+          gl.getUniformLocation(program, name),
+          channels(hex).map((c) => c / 255),
+        );
+      }
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (density) lines?.(w, h, r, lat, lon, theme, density);
+      return canvas;
+    },
+    { hasLines: !!lines },
+  );
 }

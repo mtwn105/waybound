@@ -1221,3 +1221,23 @@ button:focus-visible {
 .stage canvas {
   transform-origin: 50% 55%;
 }
+.stage canvas.map-background {
+  pointer-events: none;
+}
+.stage .sky-layer {
+  z-index: -2;
+}
+.stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--halo);
+  pointer-events: none;
+  z-index: -1;
+}
+.stage {
+  isolation: isolate;
+}
+.stage canvas.routes {
+  isolation: isolate;
+}

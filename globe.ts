@@ -51,12 +51,16 @@ export async function loadBadges(trips: Trip[]) {
   );
 }
 export async function globe() {
-  const [earth, mask, detail] = await Promise.all([
+  const [earth, mask, { detail, data }] = await Promise.all([
     loadImage("/earth-8k.jpg"),
     loadImage("/continents.png"),
     loadDetail(),
   ]);
-  const gpu = gpuSurface(earth, mask);
+  const gpu = gpuSurface(earth, mask, data);
+  // Reuse a single sky layer. Painting thousands of stars per tick can force
+  // the overlay canvas into software rendering.
+  const backdrop = canvas(1, 1);
+  let skyKey = "";
   const W = 4096,
     H = W / 2;
   const pixels = (() => {
@@ -143,17 +147,32 @@ export async function globe() {
     video = false,
     theme: Theme = "dark",
     dateStyle: DateStyle = "full",
-    moving = false,
   ) {
     ctx.save();
     const { light, ink, sky: background, accent: mint, ocean } = themes[theme];
-    ctx.fillStyle = background;
-    ctx.fillRect(0, 0, w, h);
-    if (!light)
-      for (const [x, y, a] of sky) {
-        ctx.fillStyle = "rgba(197,222,255," + a * 0.52 + ")";
-        ctx.fillRect(x * w, y * h, 0.35 + a * a * 1.15, 0.35 + a * a * 1.15);
-      }
+    const live = !video && !!gpu && ctx.canvas.isConnected;
+    const density = ctx.getTransform().a;
+    const skyId = [w, h, density, theme].join(":");
+    if (skyKey !== skyId) {
+      skyKey = skyId;
+      backdrop.canvas.width = Math.round(w * density);
+      backdrop.canvas.height = Math.round(h * density);
+      backdrop.setTransform(density, 0, 0, density, 0, 0);
+      backdrop.fillStyle = background;
+      backdrop.fillRect(0, 0, w, h);
+      if (!light)
+        for (const [x, y, a] of sky) {
+          backdrop.fillStyle = "rgba(197,222,255," + a * 0.52 + ")";
+          backdrop.fillRect(
+            x * w,
+            y * h,
+            0.35 + a * a * 1.15,
+            0.35 + a * a * 1.15,
+          );
+        }
+    }
+    if (live) ctx.clearRect(0, 0, w, h);
+    else ctx.drawImage(backdrop.canvas, 0, 0, w, h);
     const n = trips.length,
       index = Math.min(n - 1, Math.floor(time)),
       t = time - index,
@@ -165,32 +184,66 @@ export async function globe() {
     const x0 = w / 2,
       y0 = h * (video ? 0.48 : 0.55),
       r = Math.min(w * 0.405, h * 0.416) * zoom * cameraZoom;
-    const glow = ctx.createRadialGradient(x0, y0, r * 0.97, x0, y0, r * 1.37);
-    glow.addColorStop(0, ocean + "88");
-    glow.addColorStop(0.23, ocean + "30");
-    glow.addColorStop(0.62, ocean + "0c");
-    glow.addColorStop(1, ocean + "00");
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, w, h);
+    if (!live) {
+      const glow = ctx.createRadialGradient(x0, y0, r * 0.97, x0, y0, r * 1.37);
+      glow.addColorStop(0, ocean + "88");
+      glow.addColorStop(0.23, ocean + "30");
+      glow.addColorStop(0.62, ocean + "0c");
+      glow.addColorStop(1, ocean + "00");
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, w, h);
+    }
     ctx.save();
 
     if (gpu) {
-      const d = moving
-        ? Math.min(ctx.getTransform().a, Math.sqrt(175000 / (w * h)))
-        : ctx.getTransform().a;
-      const dw = Math.round(w * d),
-        dh = Math.round(h * d);
-      const extra = Math.round(Math.abs(y0 - h / 2) * d);
-      ctx.drawImage(
-        gpu(dw, dh + extra * 2, r * d, lat, lon, theme),
-        0,
-        y0 - (dh + extra * 2) / (2 * d),
-        dw / d,
-        (dh + extra * 2) / d,
-      );
+      // Keep native pixel density. Quantize the crop to avoid reallocating
+      // the WebGL drawing buffer on every small change of camera scale.
+      const d = ctx.getTransform().a;
+      const diameter = live ? Infinity : Math.ceil((r * d + 2) / 128) * 256;
+      const dw = Math.min(diameter, Math.ceil((w * d) / 2) * 2);
+      const dh = Math.min(diameter, Math.ceil(Math.max(y0, h - y0) * d) * 2);
+      const layer = gpu(dw, dh, r * d, lat, lon, theme, live ? d : 0);
+      const left = x0 - dw / (2 * d),
+        top = y0 - dh / (2 * d);
+      if (live) {
+        // Let the browser composite the GPU output directly, avoiding a
+        // WebGL-to-2D readback every frame on high-DPI displays.
+        const stage = ctx.canvas.parentElement!;
+        if (layer.parentElement !== stage) {
+          for (const base of [backdrop.canvas, layer]) {
+            base.className = "map-background";
+            base.setAttribute("aria-hidden", "true");
+            stage.insertBefore(base, ctx.canvas);
+          }
+        }
+        backdrop.canvas.classList.add("sky-layer");
+        layer.style.width = dw / d + "px";
+        layer.style.height = dh / d + "px";
+        layer.style.left = left + "px";
+        layer.style.top = top + "px";
+        layer.style.transformOrigin =
+          dw / (2 * d) + "px " + dh / (2 * d) + "px";
+        if (!video)
+          stage.style.setProperty(
+            "--halo",
+            "radial-gradient(circle at 50% 55%, " +
+              ocean +
+              "88 " +
+              r * 0.97 +
+              "px," +
+              ocean +
+              "30 " +
+              r * 1.062 +
+              "px,transparent " +
+              r * 1.37 +
+              "px)",
+          );
+      } else {
+        ctx.drawImage(layer, left, top, dw / d, dh / d);
+      }
     } else {
       const size = Math.min(
-        video ? 1200 : moving ? 400 : 1150,
+        video ? 1200 : 1150,
         Math.round(r * ctx.getTransform().a * 2),
       );
       const clip = Math.min(r, Math.max(w * 0.5, y0, h - y0) + 1);
@@ -221,7 +274,8 @@ export async function globe() {
       return { x: x0 + r * q.x, y: y0 - r * q.y, z: q.z };
     };
     const s = video ? w / 440 : Math.min(1, w / 440);
-    detail(ctx, w, h, r, x0, y0, lon, lat, s, theme, moving);
+    if (!live || !gpu?.hasLines)
+      detail(ctx, w, h, r, x0, y0, lon, lat, s, theme, live);
     const p = progressAt(t);
     function path(route: Trip, active: boolean) {
       const a = unit(route.from),
@@ -396,6 +450,14 @@ export async function globe() {
         h * 0.59,
         18,
       );
+      if (video) {
+        ctx.fillStyle = mint;
+        ctx.fillRect(w * 0.455, h * 0.655, w * 0.09, Math.max(2, s));
+        title("Created by Waybound", h * 0.7, 19);
+        title("waybound.amitwani.dev", h * 0.733, 16, mint);
+        title("In collaboration with", h * 0.789, 14);
+        title("@wander.with.curls on Instagram", h * 0.82, 17);
+      }
     } else if (video) {
       // Keep the titles legible over dense roads and previously travelled routes.
       const shade = ctx.createLinearGradient(0, 0, 0, h);

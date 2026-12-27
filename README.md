@@ -28,7 +28,7 @@ All screenshots use the sample itinerary.
 | Quick (default) | 720 × 1280 | 30 fps |
 | High quality | 1080 × 1920, falling back to 720 × 1280 | 48 fps |
 
-Each trip takes four seconds at 1× or 0.8 seconds at 5×. A three-second summary ends the silent video. Playback and export have separate speed controls. The export uses only selected transport types within the current date range. Preview animation adjusts map detail while moving, and export renders each frame at its chosen resolution.
+Each trip takes four seconds at 1× or 0.8 seconds at 5×. A three-second summary ends the silent video. Playback and export have separate speed controls. The export uses only selected transport types within the current date range. The player uses the same resolution while moving and paused. Video exports render at the selected output size.
 
 Video creation needs a browser with H.264 encoding through WebCodecs on HTTPS or localhost. Try a recent Chrome or Safari and use Quick for lower memory use.
 

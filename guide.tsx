@@ -12,11 +12,6 @@ export function Privacy() {
           device. Waybound never uploads your location history. Refreshing or
           closing it clears your trips and edits. Only your theme is remembered.
         </p>
-        <p>
-          Umami records page views and actions such as imports, playback and
-          exports. The app sends settings such as speed and quality. Your file
-          name, trip dates, places and coordinates stay private.
-        </p>
       </div>
     </div>
   );

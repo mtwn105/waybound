@@ -57,7 +57,7 @@ import {
   type DateStyle,
 } from "./trips.ts";
 import { globe, type Draw, flagUrl } from "./globe";
-import { ease, progressAt } from "./camera.ts";
+import { cameraAt, ease, progressAt } from "./camera.ts";
 import { movie } from "./video";
 import "@fontsource-variable/inter";
 import "./style.css";
@@ -352,11 +352,16 @@ function App() {
       ? el.getBoundingClientRect().width / el.clientWidth
       : 1;
     const factor = (current * view[0]) / targetZoom;
-    el.getAnimations().forEach((animation) => animation.cancel());
+    const layers = el.parentElement!.querySelectorAll("canvas:not(.sky-layer)");
+    layers.forEach((layer) =>
+      layer.getAnimations().forEach((animation) => animation.cancel()),
+    );
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      el.animate(
-        [{ transform: "scale(" + factor + ")" }, { transform: "scale(1)" }],
-        { duration: 320, easing: "ease-in-out" },
+      layers.forEach((layer) =>
+        layer.animate(
+          [{ transform: "scale(" + factor + ")" }, { transform: "scale(1)" }],
+          { duration: 320, easing: "ease-in-out" },
+        ),
       );
     }
     move(([, x, y]) => [targetZoom, x, y]);
@@ -450,14 +455,18 @@ function App() {
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [playing, speed, n]);
+  const lastPose = useRef<{ time: number; zoom: number } | undefined>(
+    undefined,
+  );
+  const reduced = useMemo(
+    () => matchMedia("(prefers-reduced-motion: reduce)"),
+    [],
+  );
   useLayoutEffect(() => {
     const c = canvas.current!,
       w = c.clientWidth,
       h = c.clientHeight,
-      moving = playing || (done && outro < 2),
-      d = moving
-        ? Math.min(1, devicePixelRatio, Math.sqrt(540000 / (w * h)))
-        : Math.min(2, devicePixelRatio);
+      d = Math.min(2, devicePixelRatio);
     if (!draw || !w || !h) return;
     if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) {
       c.width = w * d;
@@ -475,8 +484,32 @@ function App() {
       false,
       theme,
       "full",
-      moving,
     );
+    // Bridge missed frames on slower GPUs using compositor transforms.
+    // Keep labels and terrain on the identical transform around the globe centre.
+    const now = performance.now();
+    const previous = lastPose.current;
+    if (!playing || reduced.matches) {
+      lastPose.current = undefined;
+      return;
+    }
+    const zoom = cameraAt(trips, pos).zoom;
+    lastPose.current = { time: now, zoom };
+    if (!previous) return;
+    const dt = now - previous.time;
+    if (dt < 28 || dt > 300) return;
+    const ratio = previous.zoom / zoom;
+    if (Math.abs(ratio - 1) < 0.002 || Math.abs(ratio - 1) > 0.32) return;
+    for (const layer of Array.from(
+      c.parentElement!.querySelectorAll("canvas:not(.sky-layer)"),
+    )) {
+      if (layer.getAnimations().some((a) => a.id !== "camera-scale")) continue;
+      layer.getAnimations().forEach((a) => a.cancel());
+      layer.animate(
+        [{ transform: "scale(" + ratio + ")" }, { transform: "scale(1)" }],
+        { id: "camera-scale", duration: Math.min(100, dt), easing: "linear" },
+      );
+    }
   }, [size, pos, outro, view, all, from, to, draw, full, theme, playing]);
   useEffect(() => {
     const el = document.querySelector<HTMLElement>(".active"),
@@ -542,6 +575,7 @@ function App() {
       if (!signal.aborted) fail((e as Error).message);
     } finally {
       if (!signal.aborted) report(-1);
+      resize((v) => v + 1);
     }
   }
   return (
@@ -732,6 +766,7 @@ function App() {
         <article>
           <div className="stage">
             <canvas
+              className="routes"
               ref={canvas}
               aria-label="Drag to rotate the travel globe"
               onPointerDown={(e) => {
@@ -1116,6 +1151,10 @@ function App() {
                     </div>
                   </>
                 )}
+                <p>
+                  The final recap credits Waybound and @wander.with.curls on
+                  Instagram.
+                </p>
                 <p className="local-note">
                   <ShieldCheck /> Video renders in your browser. Your Timeline
                   stays on this device.

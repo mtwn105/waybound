@@ -35,7 +35,7 @@ export async function loadDetail() {
   const cos = Float32Array.from({ length: 65536 }, (_, i) =>
     Math.cos(((i - 32768) * rad) / 360),
   );
-  return function detail(
+  function detail(
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
@@ -46,7 +46,7 @@ export async function loadDetail() {
     lat: number,
     s: number,
     theme: Theme,
-    moving = false,
+    preview = false,
   ) {
     const opacity = ease((r / Math.min(w, h) - 1.5) / 3.5);
     if (!opacity) return;
@@ -94,17 +94,24 @@ export async function loadDetail() {
           const wrap =
             Math.round((longitude - data[i + 2] / 180) / 360) * 64800;
           if (bounds[i] + wrap > east || bounds[i + 1] + wrap < west) continue;
-          // Skip subpixel paths during live camera motion.
-          if (moving) {
-            const spanX = (((bounds[i + 1] - bounds[i]) * rad) / 180) * r;
-            const spanY = (((bounds[i + 3] - bounds[i + 2]) * rad) / 360) * r;
-            if (Math.max(spanX, spanY) < (data[i] === 0 ? 9 : 3)) continue;
-          }
+          // Cull only shapes smaller than a single physical pixel.
+          if (
+            preview &&
+            (Math.max(
+              2 * (bounds[i + 1] - bounds[i]),
+              bounds[i + 3] - bounds[i + 2],
+            ) *
+              rad *
+              r) /
+              360 <
+              0.5
+          )
+            continue;
           const path = paths[data[i]],
             end = i + 2 + 2 * data[i + 1];
           let start = true,
-            prevX = 0,
-            prevY = 0;
+            px = 0,
+            py = 0;
           for (let pos = i + 2; pos < end; pos += 2) {
             const u = data[pos] * 2 + 32768,
               v = data[pos + 1] + 32768;
@@ -118,14 +125,14 @@ export async function loadDetail() {
             const x = x0 + r * ca * (sin[u] * cl - cos[u] * sl),
               y = y0 - r * (sa * cs - z * sn);
             if (
-              moving &&
+              preview &&
               !start &&
               pos + 2 < end &&
-              Math.abs(x - prevX) + Math.abs(y - prevY) < 3
+              Math.abs(x - px) + Math.abs(y - py) < 0.46
             )
               continue;
-            prevX = x;
-            prevY = y;
+            px = x;
+            py = y;
             if (start) path.moveTo(x, y);
             else path.lineTo(x, y);
             start = false;
@@ -143,5 +150,6 @@ export async function loadDetail() {
       ctx.setLineDash([]);
     });
     ctx.restore();
-  };
+  }
+  return { detail, data };
 }
