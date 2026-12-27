@@ -1,0 +1,23 @@
+node_modules
+dist
+Timeline*.json
+location-history*.json
+.private/
+.env
+.env.*
+*.mp4
+*.mov
+*.gpx
+*.kml
+*.kmz
+*.zip
+**/[Tt]imeline*.json
+**/location-history*.json
+**/Location History*/
+**/Takeout/
+.aws/
+.codex/
+.agents/
+*.pem
+*.key
+.DS_Store
